@@ -1,0 +1,17 @@
+{
+  "name": "GATE & ESE Tracker",
+  "short_name": "GATE Tracker",
+  "description": "Study tracker for GATE and ESE 2027 — streaks, heatmap, analytics",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#05080f",
+  "theme_color": "#f59e0b",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ],
+  "categories": ["education", "productivity"],
+  "screenshots": []
+}

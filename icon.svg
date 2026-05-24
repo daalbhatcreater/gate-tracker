@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="80" fill="#05080f"/>
+  <rect width="512" height="512" rx="80" fill="url(#g)"/>
+  <defs>
+    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a0e00"/>
+      <stop offset="100%" style="stop-color:#05080f"/>
+    </linearGradient>
+  </defs>
+  <!-- Lightning bolt -->
+  <polygon points="300,60 180,280 256,280 212,452 332,232 256,232 300,60"
+    fill="#f59e0b" stroke="#d97706" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Glow -->
+  <polygon points="300,60 180,280 256,280 212,452 332,232 256,232 300,60"
+    fill="none" stroke="#fbbf24" stroke-width="2" opacity="0.5"/>
+</svg>

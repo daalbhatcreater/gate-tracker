@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+  <meta name="theme-color" content="#f59e0b"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black"/>
+  <meta name="apple-mobile-web-app-title" content="GATE Tracker"/>
+  <link rel="manifest" href="manifest.json"/>
+  <link rel="apple-touch-icon" href="icon.svg"/>
+  <title>GATE &amp; ESE Tracker ⚡</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:#05080f;min-height:100vh;-webkit-font-smoothing:antialiased;overscroll-behavior:none}
+    #root{min-height:100vh}
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#05080f;color:#f59e0b;font-family:monospace;font-size:16px;flex-direction:column;gap:12px">
+      <div style="font-size:36px">⚡</div>
+      <div>Loading GATE Tracker...</div>
+      <div style="font-size:12px;color:#4a5568;margin-top:4px">First load fetches scripts (~2 MB). Takes ~5s on slow connections.</div>
+    </div>
+  </div>
+
+  <!-- React 18 -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <!-- Recharts (includes d3 internally) -->
+  <script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js" crossorigin></script>
+  <!-- Babel standalone (transforms JSX in browser) -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel" data-presets="react,env" data-plugins="transform-class-properties">
+const { useState, useEffect } = React;
+const { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } = Recharts;
+
+// ═══════════════════════════════════════════════════════════ CONSTANTS ══════
+
+const SUBJECTS = [
+  { id:"math",     name:"Engineering Mathematics",       short:"Eng. Math",    color:"#60a5fa" },
+  { id:"circuits", name:"Electric Circuits & Networks",  short:"Circuits",     color:"#fbbf24" },
+  { id:"emf",      name:"Electromagnetic Fields",        short:"EMF",          color:"#a78bfa" },
+  { id:"signals",  name:"Signals & Systems",             short:"S & S",        color:"#34d399" },
+  { id:"machines", name:"Electrical Machines",           short:"E. Machines",  color:"#f87171" },
+  { id:"power",    name:"Power Systems",                 short:"Power Sys",    color:"#fb923c" },
+  { id:"control",  name:"Control Systems",               short:"Control",      color:"#22d3ee" },
+  { id:"meas",     name:"Measurements & Instruments",    short:"Measurements", color:"#a3e635" },
+  { id:"elec",     name:"Analog & Digital Electronics",  short:"Electronics",  color:"#f472b6" },
+  { id:"pe",       name:"Power Electronics",             short:"Power Elec.",  color:"#facc15" },
+  { id:"gs",       name:"General Studies (ESE)",         short:"GS / Apt.",    color:"#94a3b8" },
+];
+
+const SESSION_TYPES = [
+  { id:"study",    label:"Study",     color:"#60a5fa" },
+  { id:"revision", label:"Revision",  color:"#34d399" },
+  { id:"pyq",      label:"PYQs",      color:"#f59e0b" },
+  { id:"test",     label:"Mock Test", color:"#f87171" },
+];
+
+const C = {
+  bg:"#05080f", card:"#0d1220", border:"#1a2440",
+  accent:"#f59e0b", accentDim:"#92400e",
+  cyan:"#22d3ee", green:"#10b981", red:"#ef4444",
+  text:"#e2e8f0", mid:"#94a3b8", dim:"#4a5568",
+};
+
+const FONTS = `
+  @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Nunito:wght@400;500;600&display=swap');
+  *{box-sizing:border-box}
+  ::-webkit-scrollbar{width:4px}
+  ::-webkit-scrollbar-track{background:#05080f}
+  ::-webkit-scrollbar-thumb{background:#1a2440;border-radius:4px}
+  input[type=range]{-webkit-appearance:none;height:6px;border-radius:4px;background:#1a2440}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;height:16px;width:16px;border-radius:50%;cursor:pointer}
+  @keyframes pop{0%{transform:scale(.85);opacity:0}60%{transform:scale(1.03)}100%{transform:scale(1);opacity:1}}
+  @keyframes slideIn{from{transform:translateY(-12px);opacity:0}to{transform:translateY(0);opacity:1}}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+  .hcell:hover{transform:scale(1.5);z-index:10;position:relative}
+  .srow:hover{background:#111827;border-radius:8px}
+  .nbtn:hover:not(.active){background:#1a2440 !important;color:#e2e8f0 !important}
+`;
+
+// ═══════════════════════════════════════════════════════════ UTILITIES ══════
+
+const todayStr = () => new Date().toISOString().slice(0, 10);
+const fmt      = m  => `${Math.floor(m/60)}h ${m%60}m`;
+
+function calcStreak(sessions) {
+  if (!sessions.length) return { current:0, longest:0, activeDays:0 };
+  const dates = [...new Set(sessions.map(s=>s.date))].sort();
+  const t   = todayStr();
+  const yest = new Date(Date.now()-86400000).toISOString().slice(0,10);
+  let streak=1, longest=1;
+  for (let i=1;i<dates.length;i++) {
+    const diff=(new Date(dates[i])-new Date(dates[i-1]))/86400000;
+    streak = diff===1 ? streak+1 : 1;
+    longest = Math.max(longest,streak);
+  }
+  longest = Math.max(longest,streak);
+  const last=dates[dates.length-1];
+  return { current:(last===t||last===yest)?streak:0, longest, activeDays:dates.length };
+}
+
+function heatColor(mins) {
+  if (mins===0)    return "#0b1120";
+  if (mins<30)     return "#7c2d12";
+  if (mins<60)     return "#b45309";
+  if (mins<120)    return "#d97706";
+  return "#10b981";
+}
+
+// ════════════════════════════════════════════════════ HEATMAP COMPONENT ══════
+
+function Heatmap({ sessions, goal }) {
+  const WEEKS = 26;
+  const now   = new Date();
+  const todS  = now.toISOString().slice(0,10);
+
+  const dateMap = {};
+  sessions.forEach(s => { dateMap[s.date] = (dateMap[s.date]||0)+s.duration; });
+
+  const start = new Date(now);
+  start.setDate(now.getDate() - WEEKS*7 + 1);
+  start.setDate(start.getDate() - start.getDay()); // align to Sunday
+
+  const weeks = [];
+  const cur = new Date(start);
+  while (cur <= now) {
+    const wk = [];
+    for (let d=0;d<7;d++) {
+      if (cur > now) { wk.push(null); }
+      else {
+        const ds = cur.toISOString().slice(0,10);
+        wk.push({ date:ds, minutes:dateMap[ds]||0, isToday:ds===todS });
+      }
+      cur.setDate(cur.getDate()+1);
+    }
+    weeks.push(wk);
+  }
+
+  const monthLabels = [];
+  let prevM = -1;
+  weeks.forEach((wk,wi)=>{
+    const first = wk.find(d=>d!==null);
+    if (first) {
+      const m = new Date(first.date+"T12:00:00").getMonth();
+      if (m!==prevM) {
+        monthLabels.push({ wi, label: new Date(first.date+"T12:00:00").toLocaleDateString("en",{month:"short"}) });
+        prevM=m;
+      }
+    }
+  });
+
+  const DAY = ["S","M","T","W","T","F","S"];
+
+  return (
+    <div style={{overflowX:"auto",paddingBottom:4}}>
+      {/* Month labels */}
+      <div style={{display:"flex",marginLeft:22,marginBottom:4,position:"relative",height:14}}>
+        {monthLabels.map(({wi,label})=>(
+          <div key={wi} style={{position:"absolute",left:wi*14,fontSize:10,color:C.mid,fontFamily:"JetBrains Mono",whiteSpace:"nowrap"}}>{label}</div>
+        ))}
+      </div>
+      <div style={{display:"flex",gap:0}}>
+        {/* Day labels */}
+        <div style={{display:"flex",flexDirection:"column",gap:2,marginRight:4,paddingTop:1}}>
+          {DAY.map((d,i)=>(
+            <div key={i} style={{height:11,fontSize:9,color:C.dim,lineHeight:"11px",fontFamily:"JetBrains Mono",textAlign:"right"}}>
+              {i%2===1?d:""}
+            </div>
+          ))}
+        </div>
+        {/* Grid */}
+        <div style={{display:"flex",gap:2}}>
+          {weeks.map((wk,wi)=>(
+            <div key={wi} style={{display:"flex",flexDirection:"column",gap:2}}>
+              {wk.map((cell,di)=>(
+                <div key={di} className="hcell"
+                  title={cell?`${cell.date}: ${cell.minutes} min`:""}
+                  style={{
+                    width:11,height:11,borderRadius:2,
+                    background:cell?heatColor(cell.minutes):"transparent",
+                    border:cell?.isToday?`1px solid ${C.accent}`:"none",
+                    transition:"transform .1s",cursor:"default",
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+      {/* Legend */}
+      <div style={{display:"flex",alignItems:"center",gap:5,marginTop:8,fontSize:10,color:C.dim}}>
+        <span>Less</span>
+        {[0,20,50,80,120].map(m=>(
+          <div key={m} style={{width:11,height:11,borderRadius:2,background:heatColor(m)}}/>
+        ))}
+        <span>More</span>
+        <span style={{marginLeft:10,color:C.green}}>■ = goal met</span>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════ MAIN APP ══════
+
+function GATETracker() {
+  const [sessions, setSessions] = useState([]);
+  const [progress, setProgress] = useState({});
+  const [settings, setSettings] = useState({ dailyGoal:120, examType:"both", examDate:"2027-02-01" });
+  const [tab,      setTab]      = useState("dashboard");
+  const [loading,  setLoading]  = useState(true);
+  const [toast,    setToast]    = useState("");
+  const [filterSub,setFilterSub]= useState("all");
+  const [logForm,  setLogForm]  = useState({
+    subject:"circuits", type:"study", topic:"", duration:"", questions:"", solved:"", notes:"",
+  });
+
+  // ── Load ──────────────────────────────────────────────────────────────────
+  useEffect(()=>{
+    try{const r=localStorage.getItem("gate-sessions"); if(r) setSessions(JSON.parse(r));}catch{}
+    try{const r=localStorage.getItem("gate-progress"); if(r) setProgress(JSON.parse(r));}catch{}
+    try{const r=localStorage.getItem("gate-settings"); if(r) setSettings(s=>({...s,...JSON.parse(r)}));}catch{}
+    setLoading(false);
+  },[]);
+
+  function save(key,val,setter){
+    setter(val);
+    try{ localStorage.setItem(key,JSON.stringify(val)); }catch{}
+  }
+
+  function notify(msg){ setToast(msg); setTimeout(()=>setToast(""),2800); }
+
+  // ── Handlers ──────────────────────────────────────────────────────────────
+  function addSession(){
+    if(!logForm.topic.trim()||!logForm.duration){ notify("⚠ Fill topic and duration"); return; }
+    const s={
+      id:Date.now().toString(),
+      date:todayStr(),
+      time:new Date().toLocaleTimeString("en",{hour:"2-digit",minute:"2-digit"}),
+      subject:logForm.subject, type:logForm.type,
+      topic:logForm.topic.trim(),
+      duration:parseInt(logForm.duration)||0,
+      questions:parseInt(logForm.questions)||0,
+      solved:parseInt(logForm.solved)||0,
+      notes:logForm.notes.trim(),
+    };
+    const next=[s,...sessions];
+    save("gate-sessions",next,setSessions);
+    setLogForm({subject:"circuits",type:"study",topic:"",duration:"",questions:"",solved:"",notes:""});
+    notify("🔥 Session logged!");
+    setTab("dashboard");
+  }
+
+  function deleteSession(id){
+    save("gate-sessions",sessions.filter(s=>s.id!==id),setSessions);
+    notify("Session deleted");
+  }
+
+  function updateProgress(id,val){
+    save("gate-progress",{...progress,[id]:val},setProgress);
+  }
+
+  function updateSetting(k,v){
+    const next={...settings,[k]:v};
+    save("gate-settings",next,setSettings);
+  }
+
+  // ── Computed ───────────────────────────────────────────────────────────────
+  const streak     = calcStreak(sessions);
+  const td         = todayStr();
+  const GOAL       = settings.dailyGoal;
+  const todaySess  = sessions.filter(s=>s.date===td);
+  const todayMins  = todaySess.reduce((a,s)=>a+s.duration,0);
+  const todayQs    = todaySess.reduce((a,s)=>a+s.questions,0);
+  const todaySol   = todaySess.reduce((a,s)=>a+s.solved,0);
+  const goalPct    = Math.min(100,Math.round((todayMins/GOAL)*100));
+  const totalMins  = sessions.reduce((a,s)=>a+s.duration,0);
+  const totalQs    = sessions.reduce((a,s)=>a+s.questions,0);
+  const totalSol   = sessions.reduce((a,s)=>a+s.solved,0);
+  const accuracy   = totalQs>0?Math.round((totalSol/totalQs)*100):null;
+  const avgPerDay  = streak.activeDays>0?Math.round(totalMins/streak.activeDays):0;
+
+  const weekData = Array.from({length:7},(_,i)=>{
+    const d=new Date(Date.now()-(6-i)*86400000).toISOString().slice(0,10);
+    const mins=sessions.filter(s=>s.date===d).reduce((a,s)=>a+s.duration,0);
+    return { day:["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][new Date(d+"T12:00:00").getDay()], minutes:mins };
+  });
+
+  const monthlyData = Array.from({length:6},(_,i)=>{
+    const d=new Date(); d.setMonth(d.getMonth()-5+i);
+    const y=d.getFullYear(), m=d.getMonth();
+    const mins=sessions.filter(s=>{
+      const sd=new Date(s.date+"T12:00:00");
+      return sd.getFullYear()===y && sd.getMonth()===m;
+    }).reduce((a,s)=>a+s.duration,0);
+    return { month:d.toLocaleDateString("en",{month:"short"}), hours:+(mins/60).toFixed(1) };
+  });
+
+  const subjectStats = SUBJECTS.map(s=>({
+    ...s,
+    minutes:   sessions.filter(x=>x.subject===s.id).reduce((a,x)=>a+x.duration,0),
+    questions: sessions.filter(x=>x.subject===s.id).reduce((a,x)=>a+x.questions,0),
+    count:     sessions.filter(x=>x.subject===s.id).length,
+    progress:  progress[s.id]||0,
+    lastStudied: sessions.filter(x=>x.subject===s.id).map(x=>x.date).sort().pop()||null,
+  }));
+
+  const needsRevision = subjectStats.filter(s=>{
+    if (!s.lastStudied) return sessions.length>0;
+    const days=Math.floor((new Date(td)-new Date(s.lastStudied+"T12:00:00"))/86400000);
+    return days>=7;
+  });
+
+  const overallProgress = Math.round(subjectStats.reduce((a,s)=>a+s.progress,0)/subjectStats.length);
+  const examDate  = new Date(settings.examDate);
+  const daysLeft  = Math.max(0,Math.ceil((examDate-new Date())/86400000));
+  const filteredSessions = filterSub==="all"?sessions:sessions.filter(s=>s.subject===filterSub);
+
+  // ── Style helpers ──────────────────────────────────────────────────────────
+  const R  = (ex={})=>({background:C.card,border:`1px solid ${C.border}`,borderRadius:16,padding:"18px 20px",marginBottom:14,...ex});
+  const LBL={fontSize:10,fontWeight:700,letterSpacing:".12em",color:C.dim,textTransform:"uppercase",marginBottom:4};
+  const INP={background:"#08101e",border:`1px solid ${C.border}`,borderRadius:8,color:C.text,padding:"10px 14px",fontSize:13,fontFamily:"'Nunito',sans-serif",width:"100%",outline:"none"};
+  const SEL={...INP,cursor:"pointer"};
+  const BTN=(v="primary")=>({padding:"10px 22px",borderRadius:10,border:"none",cursor:"pointer",fontSize:13,fontWeight:700,fontFamily:"'Nunito',sans-serif",background:v==="primary"?C.accent:C.border,color:v==="primary"?"#000":C.text});
+  const SEC={fontFamily:"'Rajdhani',sans-serif",fontSize:19,fontWeight:700,letterSpacing:".06em",marginBottom:14,color:C.text};
+  const TT ={contentStyle:{background:C.card,border:`1px solid ${C.border}`,borderRadius:8,fontFamily:"JetBrains Mono",fontSize:12},labelStyle:{color:C.text}};
+
+  const TABS=[
+    {id:"dashboard",l:"Dashboard"},
+    {id:"log",      l:"+ Log"},
+    {id:"subjects", l:"Subjects"},
+    {id:"analytics",l:"Analytics"},
+    {id:"history",  l:"History"},
+    {id:"settings", l:"⚙"},
+  ];
+
+  if (loading) return (
+    <div style={{background:C.bg,height:"100vh",display:"flex",alignItems:"center",justifyContent:"center"}}>
+      <div style={{textAlign:"center",color:C.accent,fontFamily:"JetBrains Mono"}}>
+        <div style={{fontSize:36,animation:"pulse 1.2s infinite",marginBottom:10}}>⚡</div>
+        <div style={{fontSize:13}}>LOADING TRACKER...</div>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <style>{FONTS}</style>
+      <div style={{background:C.bg,minHeight:"100vh",color:C.text,fontFamily:"'Nunito',sans-serif"}}>
+
+        {/* ── Header ── */}
+        <div style={{background:C.card,borderBottom:`1px solid ${C.border}`,padding:"10px 20px",display:"flex",alignItems:"center",justifyContent:"space-between",position:"sticky",top:0,zIndex:100}}>
+          <div>
+            <div style={{fontFamily:"'Rajdhani',sans-serif",fontSize:21,fontWeight:700,color:C.accent,letterSpacing:".08em"}}>⚡ GATE &amp; ESE TRACKER</div>
+            <div style={{fontSize:10,color:C.dim,fontFamily:"JetBrains Mono",marginTop:2}}>
+              EE · {settings.examType.toUpperCase()} 2027 · STREAK {streak.current} 🔥
+            </div>
+          </div>
+          <div style={{display:"flex",gap:3,background:"#08101e",borderRadius:12,padding:4}}>
+            {TABS.map(t=>(
+              <button key={t.id} className={`nbtn${tab===t.id?" active":""}`} onClick={()=>setTab(t.id)}
+                style={{padding:"6px 12px",borderRadius:8,border:"none",cursor:"pointer",fontSize:13,fontWeight:600,fontFamily:"'Nunito',sans-serif",transition:"all .15s",background:tab===t.id?C.accent:"transparent",color:tab===t.id?"#000":C.mid}}>
+                {t.l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Toast */}
+        {toast && (
+          <div style={{position:"fixed",top:64,right:20,background:C.green,color:"#000",padding:"10px 18px",borderRadius:10,fontWeight:700,zIndex:1000,fontSize:13,animation:"slideIn .3s ease"}}>
+            {toast}
+          </div>
+        )}
+
+        <div style={{padding:"20px",maxWidth:900,margin:"0 auto"}}>
+
+          {/* ════════════════════════════════════════ DASHBOARD ══════ */}
+          {tab==="dashboard" && <>
+
+            {/* Streak + Goal */}
+            <div style={{display:"flex",gap:14,marginBottom:14,flexWrap:"wrap"}}>
+
+              <div style={R({flex:2,minWidth:240,marginBottom:0,background:"linear-gradient(135deg,#1a0e00,#0c0800)",border:`1px solid ${C.accentDim}80`,position:"relative",overflow:"hidden",animation:"pop .4s ease"})}>
+                <div style={{position:"absolute",top:-10,right:-10,fontSize:90,opacity:.04,pointerEvents:"none"}}>🔥</div>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                  <div>
+                    <div style={LBL}>Current Streak</div>
+                    <div style={{fontFamily:"JetBrains Mono",fontSize:58,fontWeight:700,color:C.accent,lineHeight:1}}>
+                      {streak.current}<span style={{fontSize:26,marginLeft:6}}>🔥</span>
+                    </div>
+                    <div style={{fontSize:12,color:C.mid,marginTop:6}}>consecutive study days</div>
+                    {streak.current===0 && sessions.length>0 && (
+                      <div style={{marginTop:8,padding:"5px 10px",background:"#2a100080",borderRadius:6,fontSize:11,color:C.accent}}>
+                        ⚠ Log today to restore your streak!
+                      </div>
+                    )}
+                  </div>
+                  <div style={{textAlign:"right"}}>
+                    <div style={{marginBottom:14}}>
+                      <div style={LBL}>Longest</div>
+                      <div style={{fontFamily:"JetBrains Mono",fontSize:26,color:C.cyan}}>{streak.longest}d</div>
+                    </div>
+                    <div>
+                      <div style={LBL}>Active Days</div>
+                      <div style={{fontFamily:"JetBrains Mono",fontSize:26,color:C.mid}}>{streak.activeDays}</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style={R({flex:1,minWidth:170,marginBottom:0})}>
+                <div style={LBL}>Today's Goal ({GOAL} min)</div>
+                <div style={{background:"#08101e",borderRadius:8,height:8,overflow:"hidden",margin:"8px 0"}}>
+                  <div style={{height:"100%",width:`${goalPct}%`,background:goalPct>=100?C.green:C.accent,borderRadius:8,transition:"width .6s ease"}}/>
+                </div>
+                <div style={{fontFamily:"JetBrains Mono",fontSize:24,color:goalPct>=100?C.green:C.text}}>
+                  {fmt(todayMins)}<span style={{fontSize:11,color:C.dim,marginLeft:6}}>/ {fmt(GOAL)}</span>
+                </div>
+                {goalPct>=100 && <div style={{fontSize:11,color:C.green,marginTop:4}}>✓ Daily goal met!</div>}
+                <div style={{display:"flex",gap:14,marginTop:10}}>
+                  {[{l:"Qs",v:todayQs,c:C.cyan},{l:"Solved",v:todaySol,c:C.green},{l:"Sessions",v:todaySess.length,c:C.mid}].map(x=>(
+                    <div key={x.l}>
+                      <div style={LBL}>{x.l}</div>
+                      <div style={{fontFamily:"JetBrains Mono",fontSize:18,color:x.c}}>{x.v}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Heatmap */}
+            <div style={R()}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+                <div style={SEC}>Study Heatmap — Last 26 Weeks</div>
+                <div style={{fontSize:12,color:C.dim}}>{streak.activeDays} active days</div>
+              </div>
+              <Heatmap sessions={sessions} goal={GOAL}/>
+            </div>
+
+            {/* Revision Alerts */}
+            {needsRevision.length>0 && (
+              <div style={R({border:`1px solid ${C.accent}40`,background:"#120e00",marginBottom:14})}>
+                <div style={{...SEC,color:C.accent,marginBottom:10,fontSize:16}}>⚠ Due for Revision</div>
+                <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                  {needsRevision.map(s=>{
+                    const days=s.lastStudied?Math.floor((new Date(td)-new Date(s.lastStudied+"T12:00:00"))/86400000):null;
+                    return (
+                      <div key={s.id} style={{padding:"6px 14px",borderRadius:8,background:`${s.color}15`,border:`1px solid ${s.color}40`,fontSize:12}}>
+                        <span style={{color:s.color,fontWeight:700}}>{s.short}</span>
+                        <span style={{color:C.dim,marginLeft:6}}>{days!==null?`${days}d ago`:"never studied"}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Weekly chart */}
+            <div style={R()}>
+              <div style={SEC}>Weekly Activity</div>
+              <ResponsiveContainer width="100%" height={140}>
+                <BarChart data={weekData} barSize={32}>
+                  <XAxis dataKey="day" stroke={C.dim} tick={{fontSize:12,fill:C.mid}} axisLine={false} tickLine={false}/>
+                  <YAxis hide/>
+                  <Tooltip {...TT} formatter={v=>[`${v} min`,"Study"]}/>
+                  <Bar dataKey="minutes" radius={[6,6,0,0]}>
+                    {weekData.map((e,i)=><Cell key={i} fill={e.minutes>=GOAL?C.green:e.minutes>0?C.accent:C.border}/>)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+              <div style={{display:"flex",gap:16,fontSize:11,color:C.dim,marginTop:4}}>
+                <span><span style={{color:C.accent}}>■</span> Studying</span>
+                <span><span style={{color:C.green}}>■</span> Goal Met</span>
+                <span><span style={{color:C.border}}>■</span> Rest Day</span>
+              </div>
+            </div>
+
+            {/* Overall stats */}
+            <div style={{display:"flex",gap:12,marginBottom:14,flexWrap:"wrap"}}>
+              {[
+                {l:"Total Hours",   v:fmt(totalMins),                            c:C.accent},
+                {l:"Questions",    v:totalQs,                                    c:C.cyan},
+                {l:"Solved",       v:totalSol,                                   c:C.green},
+                {l:"Accuracy",     v:accuracy!==null?`${accuracy}%`:"—",         c:"#f472b6"},
+                {l:"Syllabus",     v:`${overallProgress}%`,                      c:C.mid},
+              ].map(x=>(
+                <div key={x.l} style={{flex:1,minWidth:100,background:C.card,border:`1px solid ${x.c}25`,borderRadius:12,padding:"14px 16px"}}>
+                  <div style={LBL}>{x.l}</div>
+                  <div style={{fontFamily:"JetBrains Mono",fontSize:22,fontWeight:700,color:x.c}}>{x.v}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Recent sessions */}
+            <div style={R()}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+                <div style={SEC}>Recent Sessions</div>
+                <button style={{...BTN("secondary"),padding:"6px 14px",fontSize:12}} onClick={()=>setTab("log")}>+ Add</button>
+              </div>
+              {sessions.length===0?(
+                <div style={{textAlign:"center",color:C.dim,padding:"30px 0"}}>
+                  <div style={{fontSize:32,marginBottom:10}}>📚</div>
+                  <div>No sessions yet. Start your prep!</div>
+                  <button style={{...BTN(),marginTop:14}} onClick={()=>setTab("log")}>Log First Session</button>
+                </div>
+              ):sessions.slice(0,5).map(sess=>{
+                const sub=SUBJECTS.find(s=>s.id===sess.subject);
+                const stype=SESSION_TYPES.find(t=>t.id===sess.type);
+                return (
+                  <div key={sess.id} className="srow" style={{display:"flex",alignItems:"center",gap:12,padding:"10px 6px",borderBottom:`1px solid ${C.border}`}}>
+                    <div style={{width:4,height:38,borderRadius:4,background:sub?.color||C.accent,flexShrink:0}}/>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:14,fontWeight:600}}>{sess.topic}</div>
+                      <div style={{fontSize:11,color:C.dim}}>{sub?.short} · {sess.date}</div>
+                    </div>
+                    <div style={{textAlign:"right"}}>
+                      <div style={{fontFamily:"JetBrains Mono",fontSize:14,color:C.accent}}>{sess.duration} min</div>
+                      <div style={{fontSize:11,color:stype?.color}}>{stype?.label}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>}
+
+          {/* ════════════════════════════════════════════ LOG ══════ */}
+          {tab==="log" && <>
+            <div style={SEC}>Log Study Session</div>
+            <div style={R()}>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
+                <div>
+                  <div style={LBL}>Subject *</div>
+                  <select style={SEL} value={logForm.subject} onChange={e=>setLogForm(f=>({...f,subject:e.target.value}))}>
+                    {SUBJECTS.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <div style={LBL}>Session Type *</div>
+                  <select style={SEL} value={logForm.type} onChange={e=>setLogForm(f=>({...f,type:e.target.value}))}>
+                    {SESSION_TYPES.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+                  </select>
+                </div>
+                <div style={{gridColumn:"1/-1"}}>
+                  <div style={LBL}>Topic / Chapter *</div>
+                  <input style={INP} placeholder="e.g. Thevenin's Theorem, Induction Motor slip characteristics..." value={logForm.topic} onChange={e=>setLogForm(f=>({...f,topic:e.target.value}))}/>
+                </div>
+                <div>
+                  <div style={LBL}>Duration (minutes) *</div>
+                  <input style={INP} type="number" placeholder="90" value={logForm.duration} onChange={e=>setLogForm(f=>({...f,duration:e.target.value}))}/>
+                </div>
+                <div style={{display:"flex",gap:10}}>
+                  <div style={{flex:1}}>
+                    <div style={LBL}>Questions Attempted</div>
+                    <input style={INP} type="number" placeholder="20" value={logForm.questions} onChange={e=>setLogForm(f=>({...f,questions:e.target.value}))}/>
+                  </div>
+                  <div style={{flex:1}}>
+                    <div style={LBL}>Questions Solved</div>
+                    <input style={INP} type="number" placeholder="16" value={logForm.solved} onChange={e=>setLogForm(f=>({...f,solved:e.target.value}))}/>
+                  </div>
+                </div>
+                <div style={{gridColumn:"1/-1"}}>
+                  <div style={LBL}>Notes (optional)</div>
+                  <textarea style={{...INP,resize:"vertical",minHeight:80}} placeholder="Key concepts, doubts to revisit, plan for tomorrow..." value={logForm.notes} onChange={e=>setLogForm(f=>({...f,notes:e.target.value}))}/>
+                </div>
+              </div>
+              <div style={{marginTop:20,display:"flex",gap:10}}>
+                <button style={BTN()} onClick={addSession}>⚡ Log Session</button>
+                <button style={BTN("secondary")} onClick={()=>setTab("dashboard")}>Cancel</button>
+              </div>
+            </div>
+            <div style={R({background:"#08101e",padding:"12px 18px"})}>
+              <div style={{display:"flex",gap:24,fontSize:13,flexWrap:"wrap"}}>
+                {[{l:"Today",v:`${todayMins} min`,c:C.accent},{l:"Goal",v:`${goalPct}%`,c:goalPct>=100?C.green:C.mid},{l:"Streak",v:`${streak.current} 🔥`,c:C.accent},{l:"Total",v:fmt(totalMins),c:C.mid}].map(x=>(
+                  <span key={x.l}><span style={{color:C.dim}}>{x.l}: </span><span style={{fontFamily:"JetBrains Mono",color:x.c}}>{x.v}</span></span>
+                ))}
+              </div>
+            </div>
+          </>}
+
+          {/* ════════════════════════════════════════ SUBJECTS ══════ */}
+          {tab==="subjects" && <>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+              <div style={SEC}>Subject Progress</div>
+              <div style={{fontSize:12,color:C.mid}}>Overall: <span style={{color:C.accent,fontFamily:"JetBrains Mono"}}>{overallProgress}%</span></div>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(250px,1fr))",gap:12}}>
+              {subjectStats.map(sub=>{
+                const days=sub.lastStudied?Math.floor((new Date(td)-new Date(sub.lastStudied+"T12:00:00"))/86400000):null;
+                const stale=days===null||(days>=7&&sub.count>0);
+                return (
+                  <div key={sub.id} style={R({marginBottom:0,borderLeft:`3px solid ${sub.color}`,background:stale&&sessions.length>0?"#130e00":C.card})}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+                      <div>
+                        <div style={{fontSize:14,fontWeight:700}}>{sub.short}</div>
+                        <div style={{fontSize:11,color:C.dim,marginTop:2}}>{sub.name}</div>
+                      </div>
+                      <div style={{fontFamily:"JetBrains Mono",fontSize:24,color:sub.color,fontWeight:700}}>{sub.progress}%</div>
+                    </div>
+                    <div style={{background:"#08101e",borderRadius:4,height:6,overflow:"hidden",marginBottom:8}}>
+                      <div style={{height:"100%",width:`${sub.progress}%`,background:sub.color,borderRadius:4,transition:"width .4s"}}/>
+                    </div>
+                    <input type="range" min={0} max={100} value={sub.progress}
+                      onChange={e=>updateProgress(sub.id,parseInt(e.target.value))}
+                      style={{width:"100%",accentColor:sub.color,cursor:"pointer",marginBottom:8}}
+                    />
+                    <div style={{display:"flex",gap:10,fontSize:11,color:C.dim,flexWrap:"wrap"}}>
+                      <span>⏱ {sub.minutes}m</span>
+                      <span>📝 {sub.questions} Qs</span>
+                      <span>✓ {sub.count} sess</span>
+                      <span style={{color:days===null?"#4a5568":days>=7?C.accent:C.green}}>
+                        🔄 {days===null?"never":days===0?"today":`${days}d ago`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{marginTop:12,padding:"10px 16px",background:C.card,border:`1px solid ${C.border}`,borderRadius:10,fontSize:12,color:C.dim}}>
+              💡 Drag sliders to update syllabus completion. 🟡 cards = not studied in 7+ days.
+            </div>
+          </>}
+
+          {/* ════════════════════════════════════════ ANALYTICS ══════ */}
+          {tab==="analytics" && <>
+            <div style={SEC}>Analytics</div>
+
+            {/* Countdown */}
+            <div style={R({background:"linear-gradient(135deg,#05101e,#061020)",border:`1px solid ${C.cyan}35`})}>
+              <div style={{display:"flex",gap:28,alignItems:"center",flexWrap:"wrap"}}>
+                <div>
+                  <div style={LBL}>Days to {settings.examType==="ese"?"ESE":"GATE"} 2027</div>
+                  <div style={{fontFamily:"JetBrains Mono",fontSize:52,color:C.cyan,fontWeight:700,lineHeight:1}}>{daysLeft}</div>
+                  <div style={{fontSize:12,color:C.dim,marginTop:4}}>≈ {Math.floor(daysLeft/7)} weeks remaining</div>
+                </div>
+                <div style={{flex:1,minWidth:180,fontSize:13,color:C.mid,lineHeight:2}}>
+                  <div>📅 Avg/day: <span style={{color:C.accent,fontFamily:"JetBrains Mono"}}>{avgPerDay} min</span></div>
+                  <div>🎯 Projected: <span style={{color:C.green,fontFamily:"JetBrains Mono"}}>{Math.round(avgPerDay*daysLeft/60)}h</span> more</div>
+                  <div>📖 Target: <span style={{color:C.accent,fontFamily:"JetBrains Mono"}}>120–180 min/day</span></div>
+                  <div>✅ Syllabus: <span style={{color:C.accent,fontFamily:"JetBrains Mono"}}>{overallProgress}% done</span></div>
+                </div>
+              </div>
+            </div>
+
+            {/* Monthly hours */}
+            <div style={R()}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:14,color:C.mid,fontFamily:"Rajdhani"}}>MONTHLY HOURS (LAST 6 MONTHS)</div>
+              <ResponsiveContainer width="100%" height={160}>
+                <BarChart data={monthlyData} barSize={38}>
+                  <XAxis dataKey="month" stroke={C.dim} tick={{fontSize:12,fill:C.mid}} axisLine={false} tickLine={false}/>
+                  <YAxis hide/>
+                  <Tooltip {...TT} formatter={v=>[`${v}h`,"Hours"]}/>
+                  <Bar dataKey="hours" radius={[6,6,0,0]} fill={C.cyan}/>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Subject time */}
+            <div style={R()}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:14,color:C.mid,fontFamily:"Rajdhani"}}>TIME PER SUBJECT</div>
+              {subjectStats.filter(s=>s.minutes>0).length===0?(
+                <div style={{color:C.dim,textAlign:"center",padding:"20px 0",fontSize:13}}>No sessions yet.</div>
+              ):(
+                <ResponsiveContainer width="100%" height={subjectStats.filter(s=>s.minutes>0).length*34+20}>
+                  <BarChart data={subjectStats.filter(s=>s.minutes>0)} layout="vertical" barSize={18} margin={{left:10,right:30}}>
+                    <XAxis type="number" stroke={C.dim} tick={{fontSize:11,fill:C.mid}} axisLine={false} tickLine={false}/>
+                    <YAxis dataKey="short" type="category" stroke={C.dim} tick={{fontSize:11,fill:C.mid}} axisLine={false} tickLine={false} width={85}/>
+                    <Tooltip {...TT} formatter={v=>[`${v} min`]}/>
+                    <Bar dataKey="minutes" radius={[0,6,6,0]}>
+                      {subjectStats.filter(s=>s.minutes>0).map((e,i)=><Cell key={i} fill={e.color}/>)}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+
+            {/* Session type breakdown */}
+            <div style={R()}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:14,color:C.mid,fontFamily:"Rajdhani"}}>SESSION BREAKDOWN</div>
+              <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+                {SESSION_TYPES.map(type=>{
+                  const count=sessions.filter(s=>s.type===type.id).length;
+                  const mins=sessions.filter(s=>s.type===type.id).reduce((a,s)=>a+s.duration,0);
+                  const pct=sessions.length>0?Math.round((count/sessions.length)*100):0;
+                  return (
+                    <div key={type.id} style={{flex:1,minWidth:120,background:"#08101e",border:`1px solid ${type.color}30`,borderRadius:12,padding:"14px 16px"}}>
+                      <div style={{...LBL,color:type.color}}>{type.label}</div>
+                      <div style={{fontFamily:"JetBrains Mono",fontSize:24,color:C.text}}>{count}</div>
+                      <div style={{fontSize:11,color:C.dim}}>{mins} min · {pct}%</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Syllabus bars */}
+            <div style={R()}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:14,color:C.mid,fontFamily:"Rajdhani"}}>SYLLABUS COMPLETION</div>
+              {subjectStats.map(s=>(
+                <div key={s.id} style={{display:"flex",alignItems:"center",gap:12,marginBottom:8}}>
+                  <div style={{width:90,fontSize:11,color:C.mid,flexShrink:0}}>{s.short}</div>
+                  <div style={{flex:1,background:"#08101e",borderRadius:4,height:8,overflow:"hidden"}}>
+                    <div style={{height:"100%",width:`${s.progress}%`,background:s.color,borderRadius:4,transition:"width .4s"}}/>
+                  </div>
+                  <div style={{width:36,fontFamily:"JetBrains Mono",fontSize:12,color:s.color,textAlign:"right"}}>{s.progress}%</div>
+                </div>
+              ))}
+              <div style={{marginTop:10,fontSize:12,color:C.dim}}>
+                Overall: <span style={{color:C.accent,fontFamily:"JetBrains Mono"}}>{overallProgress}%</span> complete
+              </div>
+            </div>
+          </>}
+
+          {/* ════════════════════════════════════════ HISTORY ══════ */}
+          {tab==="history" && <>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,flexWrap:"wrap",gap:10}}>
+              <div style={SEC}>Session History</div>
+              <div style={{display:"flex",gap:10,alignItems:"center"}}>
+                <select style={{...SEL,width:"auto",padding:"6px 12px",fontSize:12}} value={filterSub} onChange={e=>setFilterSub(e.target.value)}>
+                  <option value="all">All Subjects</option>
+                  {SUBJECTS.map(s=><option key={s.id} value={s.id}>{s.short}</option>)}
+                </select>
+                <div style={{fontSize:12,color:C.dim,fontFamily:"JetBrains Mono",whiteSpace:"nowrap"}}>{filteredSessions.length} sessions</div>
+              </div>
+            </div>
+            {filteredSessions.length===0?(
+              <div style={R({textAlign:"center",padding:"40px"})}>
+                <div style={{fontSize:32,marginBottom:10}}>📭</div>
+                <div style={{color:C.dim}}>No sessions found.</div>
+              </div>
+            ):(
+              <div style={R()}>
+                {filteredSessions.map((sess,idx)=>{
+                  const sub=SUBJECTS.find(s=>s.id===sess.subject);
+                  const stype=SESSION_TYPES.find(t=>t.id===sess.type);
+                  return (
+                    <div key={sess.id} className="srow" style={{display:"flex",gap:12,padding:"12px 6px",borderBottom:idx<filteredSessions.length-1?`1px solid ${C.border}`:"none"}}>
+                      <div style={{width:4,borderRadius:4,background:sub?.color||C.accent,flexShrink:0,alignSelf:"stretch",minHeight:30}}/>
+                      <div style={{flex:1}}>
+                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                          <div>
+                            <span style={{fontSize:14,fontWeight:700}}>{sess.topic}</span>
+                            <span style={{marginLeft:8,fontSize:11,background:`${sub?.color}18`,color:sub?.color,padding:"2px 8px",borderRadius:4}}>{sub?.short}</span>
+                            <span style={{marginLeft:5,fontSize:11,color:stype?.color}}>· {stype?.label}</span>
+                          </div>
+                          <div style={{display:"flex",gap:10,alignItems:"center",flexShrink:0}}>
+                            <div style={{textAlign:"right"}}>
+                              <div style={{fontFamily:"JetBrains Mono",fontSize:14,color:C.accent}}>{sess.duration} min</div>
+                              <div style={{fontSize:11,color:C.dim}}>{sess.date} {sess.time}</div>
+                            </div>
+                            <button onClick={()=>deleteSession(sess.id)} style={{background:"none",border:"none",color:C.dim,cursor:"pointer",fontSize:15,padding:"2px 6px",opacity:.5}}>✕</button>
+                          </div>
+                        </div>
+                        {sess.questions>0&&(
+                          <div style={{fontSize:12,color:C.dim,marginTop:4}}>
+                            {sess.questions} Qs · {sess.solved} solved · {Math.round(sess.solved/sess.questions*100)}% accuracy
+                          </div>
+                        )}
+                        {sess.notes&&(
+                          <div style={{fontSize:12,color:C.dim,marginTop:4,fontStyle:"italic",borderLeft:`2px solid ${C.border}`,paddingLeft:8}}>{sess.notes}</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>}
+
+          {/* ════════════════════════════════════════ SETTINGS ══════ */}
+          {tab==="settings" && <>
+            <div style={SEC}>Settings</div>
+
+            <div style={R()}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:18,color:C.mid,fontFamily:"Rajdhani"}}>STUDY PREFERENCES</div>
+              <div style={{display:"grid",gap:22}}>
+                <div>
+                  <div style={LBL}>Daily Study Goal</div>
+                  <div style={{display:"flex",alignItems:"center",gap:14,marginTop:8}}>
+                    <input type="range" min={30} max={360} step={15} value={settings.dailyGoal}
+                      onChange={e=>updateSetting("dailyGoal",parseInt(e.target.value))}
+                      style={{flex:1,accentColor:C.accent}}
+                    />
+                    <div style={{fontFamily:"JetBrains Mono",fontSize:18,color:C.accent,minWidth:70}}>{settings.dailyGoal} min</div>
+                  </div>
+                  <div style={{fontSize:11,color:C.dim,marginTop:4}}>{fmt(settings.dailyGoal)} per day</div>
+                </div>
+
+                <div>
+                  <div style={LBL}>Target Exam</div>
+                  <select style={SEL} value={settings.examType} onChange={e=>updateSetting("examType",e.target.value)}>
+                    <option value="gate">GATE only</option>
+                    <option value="ese">ESE (IES) only</option>
+                    <option value="both">Both GATE + ESE</option>
+                  </select>
+                </div>
+
+                <div>
+                  <div style={LBL}>Target Exam Date</div>
+                  <input style={INP} type="date" value={settings.examDate} onChange={e=>updateSetting("examDate",e.target.value)}/>
+                  <div style={{fontSize:11,color:C.dim,marginTop:4}}>{daysLeft} days remaining from today</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Stats summary */}
+            <div style={R()}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:16,color:C.mid,fontFamily:"Rajdhani"}}>YOUR STATS SUMMARY</div>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+                {[
+                  {l:"Total Sessions",   v:sessions.length},
+                  {l:"Total Study Time", v:fmt(totalMins)},
+                  {l:"Current Streak",   v:`${streak.current} days 🔥`},
+                  {l:"Longest Streak",   v:`${streak.longest} days`},
+                  {l:"Total Questions",  v:totalQs},
+                  {l:"Accuracy",         v:accuracy!==null?`${accuracy}%`:"—"},
+                  {l:"Active Days",      v:streak.activeDays},
+                  {l:"Syllabus Done",    v:`${overallProgress}%`},
+                ].map(x=>(
+                  <div key={x.l} style={{background:"#08101e",borderRadius:10,padding:"12px 16px"}}>
+                    <div style={LBL}>{x.l}</div>
+                    <div style={{fontFamily:"JetBrains Mono",fontSize:16,color:C.text}}>{x.v}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Danger zone */}
+            <div style={R({border:`1px solid ${C.red}30`,background:"#120808"})}>
+              <div style={{fontSize:15,fontWeight:700,marginBottom:10,color:C.red,fontFamily:"Rajdhani"}}>DANGER ZONE</div>
+              <div style={{fontSize:13,color:C.dim,marginBottom:14}}>Permanently delete all sessions, progress and settings. This cannot be undone.</div>
+              <button style={{...BTN("secondary"),color:C.red,border:`1px solid ${C.red}40`}}
+                onClick={()=>{
+                  if(window.confirm("Delete ALL data? This cannot be undone!")) {
+                    save("gate-sessions",[],setSessions);
+                    save("gate-progress",{},setProgress);
+                    save("gate-settings",{dailyGoal:120,examType:"both",examDate:"2027-02-01"},setSettings);
+                    notify("All data cleared.");
+                    setTab("dashboard");
+                  }
+                }}>
+                🗑 Reset All Data
+              </button>
+            </div>
+          </>}
+
+        </div>
+      </div>
+    </>
+  );
+}
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(GATETracker));
+
+  </script>
+
+  <!-- PWA Service Worker -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function() {
+        navigator.serviceWorker.register('/sw.js')
+          .then(function(r) { console.log('SW registered'); })
+          .catch(function(e) { console.log('SW failed (OK in dev):', e); });
+      });
+    }
+  </script>
+</body>
+</html>
